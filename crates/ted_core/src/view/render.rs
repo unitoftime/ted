@@ -26,6 +26,12 @@ pub struct RenderCtx<'a> {
 pub trait BufferRenderer {
     /// Draws into `area`, the window minus its modeline.
     fn render(&mut self, frame: &mut Frame, area: Rect, focused: bool, cx: &RenderCtx);
+
+    /// What the modeline shows after the buffer name, where text buffers show the cursor's
+    /// line and column.
+    fn modeline(&self) -> String {
+        String::new()
+    }
 }
 
 /// A face applied over visual columns of one line.
@@ -46,7 +52,8 @@ impl Doc<'_> {
         if let Some(renderer) = self.buf.renderer_mut() {
             let area = Rect::new(bounds.x, bounds.y, bounds.w, (bounds.h - m.line_h).max(0.0));
             renderer.render(frame, area, focused, cx);
-            self.render_modeline(frame, bounds, focused, cx, None);
+            let status = renderer.modeline();
+            self.render_modeline(frame, bounds, focused, cx, &status);
             return;
         }
         if self.view.scrolled_from != Some(self.pos()) {
@@ -210,7 +217,7 @@ impl Doc<'_> {
             }
         }
 
-        self.render_modeline(frame, bounds, focused, cx, Some((cur_line, cur_col)));
+        self.render_modeline(frame, bounds, focused, cx, &format!("   L{}:C{}", cur_line + 1, cur_col + 1));
 
         if let Some((x, y)) = cursor_at {
             if x >= text_x && x < bounds.x + bounds.w {
@@ -226,28 +233,20 @@ impl Doc<'_> {
         }
     }
 
-    /// Name, modified marker and mode (unless the name says it); `position` adds the line
-    /// and column for text buffers.
-    fn render_modeline(
-        &self,
-        frame: &mut Frame,
-        bounds: Rect,
-        focused: bool,
-        cx: &RenderCtx,
-        position: Option<(usize, usize)>,
-    ) {
+    /// Name, modified marker and mode (unless the name says it), with `status` (a text
+    /// buffer's line and column) after the name.
+    fn render_modeline(&self, frame: &mut Frame, bounds: Rect, focused: bool, cx: &RenderCtx, status: &str) {
         let m = cx.metrics;
         let face = if focused { FaceId::MODE_LINE } else { FaceId::MODE_LINE_INACTIVE };
         let y = bounds.y + bounds.h - m.line_h;
         let rect = Rect::new(bounds.x, y, bounds.w, m.line_h);
         frame.fill_rect(rect, cx.faces.bg(face));
 
-        let location = position.map_or_else(String::new, |(line, col)| format!("   L{}:C{}", line + 1, col + 1));
         let dirty = if self.buf.is_dirty() { "*" } else { " " };
         let (name, mode) = (self.buf.name(), &self.buf.mode().name);
         // Generated buffers are named after their mode (`terminal`, `git log: ted`).
         let mode = if starts_with_ignore_case(name, mode) { String::new() } else { format!("   ({})", mode) };
-        let text = format!(" {} {}{}{} ", dirty, name, location, mode);
+        let text = format!(" {} {}{}{} ", dirty, name, status, mode);
         frame.draw_text_clipped(bounds.x + 8.0, y, text, cx.faces.text(face), rect);
     }
 }

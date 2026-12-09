@@ -20,6 +20,7 @@ Ted currently is mostly just built for me. I'm actively using it instead of emac
 - Built-in terminal emulator
 - Compilation buffers with clickable errors and `next-error`
 - Directory editor, recent files, project-wide file and text search
+- Image viewing (PNG, JPEG, GIF, WebP, BMP) with zoom and pan
 - Help generated from the live keymaps: `describe-key`, `describe-bindings`, and a key
   menu after any prefix (press `?` or `C-h`)
 - Configuration in [Rhai](https://rhai.rs), reloadable without restarting

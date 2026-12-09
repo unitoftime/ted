@@ -1,10 +1,12 @@
 //! Software renderer: draws a `Frame` into a softbuffer surface.
 //!
 //! Text is drawn on the monospace cell grid from a glyph cache: each (char, bold, italic)
-//! is shaped and rasterized once, then blitted at `x + column * char_w`.
+//! is shaped and rasterized once, then blitted at `x + column * char_w`. Images are
+//! scaled once per placement, and only the part on screen, then copied while they stay put.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
+use std::ops::Range;
 use std::sync::Arc;
 
 use cosmic_text::fontdb::Source;
@@ -13,7 +15,7 @@ use cosmic_text::{
     SwashContent, Weight,
 };
 use softbuffer::{Context, Surface};
-use ted_core::frame::{Color, DrawCmd, Frame, Rect, TextSpan};
+use ted_core::frame::{Color, DrawCmd, Frame, Image, Rect, TextSpan};
 use ted_core::view::WIDE_CONTINUATION;
 use winit::window::Window;
 
@@ -29,6 +31,19 @@ struct Glyph {
 }
 
 type GlyphKey = (char, bool, bool);
+
+/// An image scaled for one placement on the canvas, cut down to the pixels it shows.
+struct ScaledImage {
+    image: Arc<Image>,
+    rect: Rect,
+    /// Canvas pixel bounds (x0, y0, x1, y1) that `pixels` covers.
+    bounds: (u32, u32, u32, u32),
+    /// Row-major `0xAARRGGBB`, or `0x00RRGGBB` ready to copy when `opaque`.
+    pixels: Vec<u32>,
+    opaque: bool,
+    /// Drawn in the current frame; the rest are dropped after it.
+    used: bool,
+}
 
 /// The monospace family all text is drawn in. It is compiled into the binary so text
 /// looks the same on every machine; system fonts stay loaded as the fallback for what it
@@ -76,6 +91,8 @@ pub struct GuiRenderer {
     swash_cache: SwashCache,
     shaper: CosmicBuffer,
     glyphs: HashMap<GlyphKey, Option<Glyph>>,
+    /// The placements the last frames drew, few enough to search.
+    images: Vec<ScaledImage>,
     /// (size, line height) in pixels the cell metrics and glyph cache are built for.
     font: (f32, f32),
     /// Baseline offset from the top of a cell, shared by every glyph (fallback fonts
@@ -100,6 +117,7 @@ impl GuiRenderer {
             swash_cache: SwashCache::new(),
             shaper,
             glyphs: HashMap::new(),
+            images: Vec::new(),
             font: (0.0, 0.0),
             baseline: 0.0,
             char_w: 0.0,
@@ -147,6 +165,22 @@ impl GuiRenderer {
         for cmd in &frame.commands {
             match cmd {
                 DrawCmd::Rect { rect, color } => canvas.fill(*rect, *color),
+                DrawCmd::Image { image, rect, clip } => {
+                    let bounds = canvas.bounds(clip_rect(*rect, Some(*clip)));
+                    if bounds.0 >= bounds.2 || bounds.1 >= bounds.3 {
+                        continue;
+                    }
+                    let cached = self
+                        .images
+                        .iter()
+                        .position(|s| Arc::ptr_eq(&s.image, image) && s.rect == *rect && s.bounds == bounds);
+                    let at = cached.unwrap_or_else(|| {
+                        self.images.push(scale_image(image, *rect, bounds));
+                        self.images.len() - 1
+                    });
+                    self.images[at].used = true;
+                    canvas.draw_image(&self.images[at]);
+                }
                 DrawCmd::Text(span) => {
                     if let Some(color) = span.style.underline {
                         let cells = span.text.chars().count() as f32;
@@ -186,7 +220,72 @@ impl GuiRenderer {
         }
 
         let _ = buffer.present();
+        self.images.retain(|s| s.used);
+        for s in &mut self.images {
+            s.used = false;
+        }
     }
+}
+
+/// Scales `image` to fill `rect`, for the canvas pixels in `bounds` only. Each pixel
+/// averages the image pixels it covers when shrinking (so photos don't alias), and takes
+/// the nearest one when enlarging (so zoomed pixels stay sharp).
+fn scale_image(image: &Arc<Image>, rect: Rect, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> ScaledImage {
+    let cols = source_spans(x0..x1, rect.x, rect.w, image.width);
+    let rows = source_spans(y0..y1, rect.y, rect.h, image.height);
+    let src = &image.pixels;
+    let stride = image.width as usize;
+    let mut pixels = Vec::with_capacity(cols.len() * rows.len());
+    for row in &rows {
+        for col in &cols {
+            if row.len() == 1 && col.len() == 1 {
+                pixels.push(src[row.start as usize * stride + col.start as usize]);
+                continue;
+            }
+            // Summed premultiplied, so transparent pixels don't darken their neighbors.
+            let (mut a, mut r, mut g, mut b) = (0u64, 0u64, 0u64, 0u64);
+            for y in row.clone() {
+                let line = &src[y as usize * stride..][col.start as usize..col.end as usize];
+                for &p in line {
+                    let pa = (p >> 24) as u64;
+                    a += pa;
+                    r += ((p >> 16) & 0xFF) as u64 * pa;
+                    g += ((p >> 8) & 0xFF) as u64 * pa;
+                    b += (p & 0xFF) as u64 * pa;
+                }
+            }
+            let count = (row.len() * col.len()) as u64;
+            pixels.push(match a {
+                0 => 0,
+                _ => ((a / count) << 24 | (r / a) << 16 | (g / a) << 8 | (b / a)) as u32,
+            });
+        }
+    }
+    let opaque = pixels.iter().all(|&p| p >> 24 == 0xFF);
+    if opaque {
+        for p in &mut pixels {
+            *p &= 0x00FF_FFFF;
+        }
+    }
+    ScaledImage { image: image.clone(), rect, bounds: (x0, y0, x1, y1), pixels, opaque, used: false }
+}
+
+/// For each canvas pixel in `dest` along one axis, the image pixels it shows: the image's
+/// `len` pixels stretched over `extent` canvas pixels starting at `origin`.
+fn source_spans(dest: Range<u32>, origin: f32, extent: f32, len: u32) -> Vec<Range<u32>> {
+    let per_pixel = len as f32 / extent;
+    dest.map(|p| {
+        let start = (p as f32 - origin) * per_pixel;
+        let (first, end) = if per_pixel <= 1.0 {
+            let nearest = (start + per_pixel / 2.0) as u32;
+            (nearest, nearest + 1)
+        } else {
+            (start as u32, (start + per_pixel).ceil() as u32)
+        };
+        let first = first.min(len - 1);
+        first..end.clamp(first + 1, len)
+    })
+    .collect()
 }
 
 fn rasterize(
@@ -260,6 +359,25 @@ impl Canvas<'_> {
             } else if color.a > 0 {
                 for p in row {
                     *p = blend(*p, color.r as u32, color.g as u32, color.b as u32, color.a as u32);
+                }
+            }
+        }
+    }
+
+    fn draw_image(&mut self, image: &ScaledImage) {
+        let (x0, y0, x1, y1) = image.bounds;
+        let w = (x1 - x0) as usize;
+        for (y, src) in (y0..y1).zip(image.pixels.chunks_exact(w)) {
+            let start = (y * self.width + x0) as usize;
+            let dst = &mut self.px[start..start + w];
+            if image.opaque {
+                dst.copy_from_slice(src);
+                continue;
+            }
+            for (d, &s) in dst.iter_mut().zip(src) {
+                let a = s >> 24;
+                if a > 0 {
+                    *d = blend(*d, (s >> 16) & 0xFF, (s >> 8) & 0xFF, s & 0xFF, a);
                 }
             }
         }

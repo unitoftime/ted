@@ -129,7 +129,11 @@ impl Editor {
 
     /// The buffer visiting the file at absolute `path`, loaded if none is open, without
     /// showing it. An open buffer the file changed under is reloaded unless it has edits.
+    /// Images open in image mode.
     pub fn visit_file(&mut self, path: &Path) -> io::Result<BufferId> {
+        if crate::modes::image::is_image(path) {
+            return Ok(crate::modes::image::visit(self, path));
+        }
         if let Some(id) = self.buffers.find_path(path) {
             let buf = &mut self.buffers[id];
             if buf.is_modified_on_disk() && !buf.is_dirty() {

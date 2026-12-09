@@ -1,5 +1,6 @@
-//! Reacting to changes other programs make to visited files. Clean buffers reload; a
-//! buffer with edits of its own asks which version to keep once it is the active buffer.
+//! Reacting to changes other programs make to visited files. Clean buffers reload (an
+//! image buffer decodes its picture again); a buffer with edits of its own asks which
+//! version to keep once it is the active buffer.
 //! The directory watcher says which files changed, so only those are looked at.
 
 use std::collections::{HashMap, HashSet};
@@ -8,6 +9,7 @@ use std::path::PathBuf;
 
 use crate::buffer::BufferId;
 use crate::editor::Editor;
+use crate::modes::image;
 use crate::ui::Choice;
 use crate::watch::{Changes, Event, Watcher};
 
@@ -35,7 +37,7 @@ pub(crate) fn register(ed: &mut Editor) {
 }
 
 /// Watches the file buffer `id` visits.
-fn track(ed: &mut Editor, id: BufferId) {
+pub(crate) fn track(ed: &mut Editor, id: BufferId) {
     let file = ed.buffers.get(id).and_then(|b| b.path()).filter(|p| !p.is_dir());
     // Through symlinks, since the change happens where the file really is.
     let file = file.map(|path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
@@ -105,6 +107,10 @@ fn resolve(ed: &mut Editor) -> bool {
             ask_which_version(ed, id);
             continue;
         }
+        if image::reload(ed, id) {
+            continue;
+        }
+        let buf = &mut ed.buffers[id];
         let name = buf.name().to_string();
         if buf.reload_from_disk().is_ok() {
             ed.clamp_views(id);

@@ -1,8 +1,9 @@
-//! Built-in major modes. Language modes are plain data; markdown, dired and compilation
-//! also register their own commands and keymaps, exactly as a plugin mode would.
+//! Built-in major modes. Language modes are plain data; markdown, dired, image and
+//! compilation also register their own commands and keymaps, exactly as a plugin mode would.
 
 pub mod compilation;
 pub mod dired;
+pub mod image;
 pub mod markdown;
 
 use crate::editor::Editor;
@@ -39,5 +40,6 @@ pub(crate) fn register_builtin(ed: &mut Editor) {
     }
     markdown::register(ed);
     dired::register(ed);
+    image::register(ed);
     compilation::register(ed);
 }

@@ -56,8 +56,8 @@ keymaps and command registry, so it always matches the actual bindings.
 The core lays out each view once per frame (tabs, wrapping, wide characters) and uses the
 same layout for motion, hit-testing and drawing. Syntax highlighting, decorations, the
 selection and search matches all become face spans over that layout. The result is a
-`Frame`: rectangles and styled text in pixels. The GUI draws text on a monospace cell grid
-from a cache of rasterized glyphs.
+`Frame`: rectangles, styled text and images in pixels. The GUI draws text on a monospace
+cell grid from a cache of rasterized glyphs, and scales each image placement once.
 
 ## Threading
 
@@ -79,8 +79,8 @@ Every outside program (builds, git, language servers, terminals) is described as
   (with their keys), keymaps, settings, faces and hooks through the same registries the
   built-ins use. See the example at the top of `crates/ted_core/src/plugin.rs`.
 
-The built-in modes (`modes/dired`, `modes/compilation`, `modes/markdown.rs`) are written
-the same way as plugins.
+The built-in modes (`modes/dired`, `modes/compilation`, `modes/markdown.rs`, `modes/image.rs`)
+are written the same way as plugins.
 
 Defaults hold what every user should get; personal choices belong in `init.rhai`. Defaults
 never bind `C-c <key>` in the global keymap, because that space is left to the user.

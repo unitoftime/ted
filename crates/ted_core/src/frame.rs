@@ -1,5 +1,7 @@
-//! What the core hands a frontend to draw: a `Frame` of rectangles and styled text runs in
-//! pixel coordinates, plus the cursor. Frontends only rasterize it.
+//! What the core hands a frontend to draw: a `Frame` of rectangles, styled text runs and
+//! images in pixel coordinates, plus the cursor. Frontends only rasterize it.
+
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Color {
@@ -111,10 +113,33 @@ pub struct CursorVisual {
     pub color: Color,
 }
 
+/// Decoded pixels, shared by every frame that draws them.
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    /// Row-major `0xAARRGGBB`, not premultiplied.
+    pub pixels: Vec<u32>,
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Image({}x{})", self.width, self.height)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum DrawCmd {
-    Rect { rect: Rect, color: Color },
+    Rect {
+        rect: Rect,
+        color: Color,
+    },
     Text(TextSpan),
+    /// `image` scaled to fill `rect`, drawn only where it falls inside `clip`.
+    Image {
+        image: Arc<Image>,
+        rect: Rect,
+        clip: Rect,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -157,6 +182,10 @@ impl Frame {
 
     pub fn draw_text_clipped(&mut self, x: f32, y: f32, text: impl Into<String>, style: Style, clip: Rect) {
         self.commands.push(DrawCmd::Text(TextSpan { text: text.into(), style, x, y, clip: Some(clip) }));
+    }
+
+    pub fn draw_image(&mut self, image: Arc<Image>, rect: Rect, clip: Rect) {
+        self.commands.push(DrawCmd::Image { image, rect, clip });
     }
 
     pub fn set_cursor(&mut self, cursor: CursorVisual) {
