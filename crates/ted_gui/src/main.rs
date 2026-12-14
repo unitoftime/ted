@@ -1,6 +1,7 @@
 //! The ted desktop app: a winit window drawn with softbuffer, turning window events into
 //! editor keys and mouse input and drawing each `Frame` the core renders.
 
+mod clipboard;
 mod keys;
 mod renderer;
 mod shell_env;
@@ -76,6 +77,7 @@ fn main() {
             .build(&event_loop)
             .expect("Failed to create window"),
     );
+    clipboard::install(&window);
 
     // Terminals run in the terminal host, this binary started with `--term-host`.
     let term = match &exe {
@@ -122,7 +124,10 @@ fn main() {
                     });
                 }
                 // Sent once, as the loop ends: events keep arriving after `exit` until then.
-                Event::LoopExiting => *restart_to = editor.restart.take(),
+                Event::LoopExiting => {
+                    *restart_to = editor.restart.take();
+                    clipboard::uninstall();
+                }
                 Event::WindowEvent { event, window_id } if window_id == window.id() => match event {
                     WindowEvent::Focused(focused) => {
                         editor.focused = focused;

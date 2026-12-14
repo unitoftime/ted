@@ -4,29 +4,47 @@
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 
-static SYSTEM_CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+/// Where kills are copied out to and other applications' copies are read from. The GUI
+/// installs one suited to its display server; without one, arboard is used.
+pub trait SystemClipboard: Send {
+    fn get_text(&mut self) -> Option<String>;
+    fn set_text(&mut self, text: &str);
+}
+
+impl SystemClipboard for arboard::Clipboard {
+    fn get_text(&mut self) -> Option<String> {
+        arboard::Clipboard::get_text(self).ok()
+    }
+
+    fn set_text(&mut self, text: &str) {
+        let _ = arboard::Clipboard::set_text(self, text);
+    }
+}
+
+static SYSTEM_CLIPBOARD: Mutex<Option<Box<dyn SystemClipboard>>> = Mutex::new(None);
 static LAST_CLIPBOARD_TEXT: Mutex<Option<String>> = Mutex::new(None);
 
-fn with_clipboard<F, R>(f: F) -> Option<R>
-where
-    F: FnOnce(&mut arboard::Clipboard) -> R,
-{
+/// Replaces the system clipboard. `None` drops the current one and returns to arboard,
+/// opened on next use.
+pub fn set_clipboard_backend(backend: Option<Box<dyn SystemClipboard>>) {
+    *SYSTEM_CLIPBOARD.lock() = backend;
+}
+
+fn with_clipboard<R>(f: impl FnOnce(&mut dyn SystemClipboard) -> R) -> Option<R> {
     let mut lock = SYSTEM_CLIPBOARD.lock();
     if lock.is_none() {
-        *lock = arboard::Clipboard::new().ok();
+        *lock = arboard::Clipboard::new().ok().map(|cb| Box::new(cb) as Box<dyn SystemClipboard>);
     }
-    lock.as_mut().map(f)
+    lock.as_mut().map(|cb| f(cb.as_mut()))
 }
 
 pub fn get_system_clipboard() -> Option<String> {
-    with_clipboard(|cb| cb.get_text().ok()).flatten()
+    with_clipboard(|cb| cb.get_text()).flatten()
 }
 
 pub fn set_system_clipboard(text: &str) {
     *LAST_CLIPBOARD_TEXT.lock() = Some(text.to_string());
-    with_clipboard(|cb| {
-        let _ = cb.set_text(text.to_string());
-    });
+    with_clipboard(|cb| cb.set_text(text));
 }
 
 /// How a kill combines with the previous one. Consecutive kills merge into one entry.

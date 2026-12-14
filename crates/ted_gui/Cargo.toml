@@ -13,5 +13,6 @@ ted_git = { path = "../ted_git" }
 ted_term = { path = "../ted_term" }
 ted_lsp = { path = "../ted_lsp" }
 winit = "0.29"
+smithay-clipboard = "0.7"
 softbuffer = "0.4"
 cosmic-text = "0.12"
