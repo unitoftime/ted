@@ -44,7 +44,7 @@ pub fn search(
 ) {
     let Some(matcher) = matcher(query) else { return };
     let remaining = AtomicUsize::new(limit);
-    let take_one = || remaining.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok();
+    let take_one = || remaining.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok();
 
     WalkBuilder::new(root).build_parallel().run(|| {
         let matcher = matcher.clone();

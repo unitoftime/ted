@@ -198,7 +198,7 @@ impl Session {
 fn new_id() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos() as u64) & i64::MAX as u64;
-    let previous = LAST.fetch_update(Ordering::AcqRel, Ordering::Acquire, |last| Some(now.max(last + 1)));
+    let previous = LAST.try_update(Ordering::AcqRel, Ordering::Acquire, |last| Some(now.max(last + 1)));
     previous.map_or(now, |last| now.max(last + 1))
 }
 
